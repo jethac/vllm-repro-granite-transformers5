@@ -55,8 +55,29 @@ after AutoConfig load  : {'linear_attention': 36, 'full_attention': 4}
 
 ```bash
 pip install -U vllm --pre --extra-index-url https://wheels.vllm.ai/nightly
-python repro_engine.py   # KeyError: 'linear_attention' before the fix
+python repro_engine.py
 ```
+
+Expected failure (captured from vLLM 0.24.0 nightly):
+
+```
+File ".../vllm/model_executor/models/granitemoehybrid.py", line 347, in get_layer
+  layer_class = ALL_DECODER_LAYER_TYPES[config.layer_types[layer_idx]]
+                ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+KeyError: 'linear_attention'
+```
+
+**Verify the fix (the actual patch, not a workaround):**
+
+```bash
+pip install "git+https://github.com/jethac/vllm.git@fix/granitemoehybrid-transformers5-layer-types" \
+  --no-deps --force-reinstall --no-build-isolation  # or apply the 2-file diff to site-packages
+python repro_engine.py   # -> OK, model loaded and generated: ...
+```
+
+(The diff is small enough to apply by hand: add the two `full_attention` /
+`linear_attention` keys to `ALL_DECODER_LAYER_TYPES` in
+`vllm/model_executor/models/granitemoehybrid.py`.)
 
 ## Fix
 
@@ -71,3 +92,11 @@ gets remapped but vLLM's zamba2 path keys on `"hybrid"` (not remapped) and is
 unaffected; `nemotron_h` remaps in HF but vLLM vendors its own
 `NemotronHConfig`; `bamba`/`jamba`/`falcon_h1` are not remapped at 5.13.0 but
 would be exposed by the same vLLM code paths if HF standardizes them later.
+
+## Tested environment
+
+- vLLM 0.24.0 nightly (`--extra-index-url https://wheels.vllm.ai/nightly`)
+- transformers 5.13.0, torch 2.11.0+cu130, triton 3.6.0
+- NVIDIA RTX PRO 6000 Blackwell WS (the failure is GPU-agnostic: it occurs in
+  model construction before any kernel runs; `repro_config_remap.py` needs no
+  GPU at all)
